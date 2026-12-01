@@ -36,3 +36,7 @@ Data is saved in your browser's local storage, so it stays on that device. Use *
 - `index.html`: layout
 - `style.css`: styling
 - `app.js`: game rules (classes, XP formulas, levels, achievements are all at the top) and app logic
+
+## Hosted version
+
+`node build-page.js` bundles everything into `dist/gym-quest.html`, a single file. That file is published as a private page on claude.ai, where your log saves to your claude.ai account instead of the browser, so it's the same on your phone and computer.

@@ -61,18 +61,71 @@ const ACHIEVEMENTS = [
 /* ================= State ================= */
 
 const STORE_KEY = 'gymquest.v1';
-let state = load();
+const emptyState = () => ({ character: null, entries: [], settings: { unit: 'kg' } });
+let state = emptyState();
 
-function load() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch (e) { /* ignore */ }
-  return { character: null, entries: [], settings: { unit: 'kg' } };
+/*
+ * Storage. Two backends with the same interface:
+ *  - local: this browser's localStorage (when opened as a plain file / website)
+ *  - cloud: the claude.ai artifact database, private to the signed-in person,
+ *           so the log follows you across devices.
+ */
+const localStore = {
+  kind: 'local',
+  async load() {
+    try { const raw = localStorage.getItem(STORE_KEY); if (raw) return JSON.parse(raw); } catch (e) { /* ignore */ }
+    return emptyState();
+  },
+  write() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); },
+  async saveProfile() { this.write(); },
+  async addEntry() { this.write(); },
+  async deleteEntry() { this.write(); },
+  async replaceAll() { this.write(); },
+};
+
+function cloudStore(db, uid) {
+  const profile = db.doc(`data/users/${uid}/profile`);
+  const entries = profile.collection('entries');
+  return {
+    kind: 'cloud',
+    async load() {
+      const [p, list] = await Promise.all([profile.get(), entries.get()]);
+      const data = p.exists ? p.data() : {};
+      return {
+        character: data.character || null,
+        settings: data.settings || { unit: 'kg' },
+        entries: list.docs.map(d => d.data()).sort((a, b) => a.ts - b.ts),
+      };
+    },
+    saveProfile() { return profile.set({ character: state.character, settings: state.settings }); },
+    addEntry(e) { return entries.doc(e.id).set(e); },
+    deleteEntry(id) { return entries.doc(id).delete(); },
+    async replaceAll() {
+      const existing = await entries.get();
+      await Promise.all(existing.docs.map(d => entries.doc(d.id).delete()));
+      await Promise.all(state.entries.map(e => entries.doc(e.id).set(e)));
+      if (state.character) await this.saveProfile(); else await profile.delete();
+    },
+  };
 }
-function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
-  catch (e) { toast('⚠️ Could not save — export a backup!'); }
+
+let store = localStore;
+
+// Run a storage write; warn instead of failing silently.
+function persist(fn) {
+  Promise.resolve().then(fn).catch(() => toast('⚠️ Could not save that. Check your connection.'));
+}
+
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+
+async function pickStore() {
+  if (!window.claude || typeof window.claude.use !== 'function') return localStore;
+  try {
+    const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+    const uid = db && user ? await user.id() : null;
+    if (db && uid) return cloudStore(db, uid);
+  } catch (e) { /* fall through */ }
+  return localStore;
 }
 
 const $ = id => document.getElementById(id);
@@ -167,12 +220,15 @@ function renderClassPicker(container, onPick, current) {
 function showCreate() {
   $('create').classList.remove('hidden');
   $('main').classList.add('hidden');
-  const check = () => { $('create-go').disabled = !($('create-name').value.trim() && pickedClass); };
+  pickedClass = null;
+  $('create-name').value = '';
+  $('create-go').disabled = true;
+  const check =() => { $('create-go').disabled = !($('create-name').value.trim() && pickedClass); };
   renderClassPicker($('class-picker'), k => { pickedClass = k; check(); });
   $('create-name').oninput = check;
   $('create-go').onclick = () => {
     state.character = { name: $('create-name').value.trim(), cls: pickedClass, createdAt: Date.now() };
-    save();
+    persist(() => store.saveProfile());
     showMain();
   };
 }
@@ -273,7 +329,7 @@ function logEntry() {
   };
   if (category === 'strength') entry.sets = f.sets; else { entry.minutes = f.minutes; entry.km = f.km; }
   state.entries.push(entry);
-  save();
+  persist(() => store.addEntry(entry));
 
   // reset form
   $('ex-name').value = '';
@@ -311,11 +367,12 @@ function entryHtml(e) {
 }
 
 function bindDeletes(container) {
-  container.querySelectorAll('.del').forEach(b => b.onclick = () => {
+  container.querySelectorAll('.del').forEach(b => b.onclick = async () => {
     const e = state.entries.find(x => x.id === b.dataset.id);
-    if (!e || !confirm(`Delete ${e.name} (${e.xp} XP)?`)) return;
-    state.entries = state.entries.filter(x => x.id !== b.dataset.id);
-    save(); render();
+    if (!e || !(await askConfirm(`Delete ${esc(e.name)} (${e.xp} XP)?`, 'Delete'))) return;
+    state.entries = state.entries.filter(x => x.id !== e.id);
+    persist(() => store.deleteEntry(e.id));
+    render();
   });
 }
 
@@ -406,6 +463,32 @@ function showModal(html, { closable = true } = {}) {
 }
 function closeModal() { $('modal').classList.add('hidden'); }
 
+// In-page yes/no dialog (browser confirm() popups don't work everywhere)
+function askConfirm(html, yesLabel = 'Yes') {
+  return new Promise(resolve => {
+    showModal(`<p>${html}</p>
+      <button class="btn danger big" id="confirm-yes">${yesLabel}</button>
+      <button class="btn ghost big" id="confirm-no">Cancel</button>`, { closable: false });
+    $('confirm-yes').onclick = () => { closeModal(); resolve(true); };
+    $('confirm-no').onclick = () => { closeModal(); resolve(false); };
+  });
+}
+
+async function exportBackup() {
+  const json = JSON.stringify(state, null, 2);
+  const filename = `gym-quest-backup-${todayStr()}.json`;
+  const downloads = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('downloads') : null;
+  if (downloads) {
+    try { await downloads.save({ filename, data: json }); } catch (e) { toast('Backup not saved'); }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 /* ================= Main wiring ================= */
 
 function showMain() {
@@ -433,7 +516,12 @@ function wire() {
   ['c-min', 'c-km'].forEach(id => $(id).oninput = updatePreview);
   $('log-go').onclick = logEntry;
 
-  $('unit-select').onchange = e => { state.settings.unit = e.target.value; save(); $('sets').innerHTML = ''; addSetRow(); addSetRow(); addSetRow(); render(); };
+  $('unit-select').onchange = e => {
+    state.settings.unit = e.target.value;
+    persist(() => store.saveProfile());
+    $('sets').innerHTML = ''; addSetRow(); addSetRow(); addSetRow();
+    render();
+  };
 
   $('respec').onclick = () => {
     let choice = state.character.cls;
@@ -442,36 +530,49 @@ function wire() {
       <button class="btn primary big" id="respec-ok">Confirm</button>
       <button class="btn ghost big" id="respec-cancel">Cancel</button>`, { closable: false });
     renderClassPicker($('respec-grid'), k => choice = k, choice);
-    $('respec-ok').onclick = () => { state.character.cls = choice; save(); closeModal(); render(); toast(`You are now a ${CLASSES[choice].name}`); };
+    $('respec-ok').onclick = () => {
+      state.character.cls = choice;
+      persist(() => store.saveProfile());
+      closeModal(); render(); toast(`You are now a ${CLASSES[choice].name}`);
+    };
     $('respec-cancel').onclick = closeModal;
   };
 
-  $('export').onclick = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `gym-quest-backup-${todayStr()}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
+  $('export').onclick = exportBackup;
   $('import').onchange = async e => {
     const file = e.target.files[0];
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      if (!data.character || !Array.isArray(data.entries)) throw new Error('bad file');
-      if (!confirm(`Replace current data with backup (${data.entries.length} entries)?`)) return;
-      state = { settings: { unit: 'kg' }, ...data };
-      save(); showMain(); toast('Backup restored');
-    } catch { toast('That file is not a Gym Quest backup'); }
     e.target.value = '';
+    if (!file) return;
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+      if (!data.character || !Array.isArray(data.entries)) throw new Error('bad file');
+    } catch { return toast('That file is not a Gym Quest backup'); }
+    if (!(await askConfirm(`Replace your current log with this backup (${data.entries.length} entries)?`, 'Replace'))) return;
+    state = { ...emptyState(), ...data };
+    persist(() => store.replaceAll());
+    showMain(); toast('Backup restored');
   };
-  $('reset').onclick = () => {
-    if (!confirm('Delete your character and ALL logged workouts? This cannot be undone.')) return;
-    state = { character: null, entries: [], settings: { unit: 'kg' } };
-    save(); location.reload();
+  $('reset').onclick = async () => {
+    if (!(await askConfirm('Delete your character and <b>all</b> logged workouts? This cannot be undone.', 'Delete everything'))) return;
+    state = emptyState();
+    persist(() => store.replaceAll());
+    showCreate();
   };
 }
 
-wire();
-if (state.character) showMain(); else showCreate();
+async function boot() {
+  wire();
+  try {
+    store = await withTimeout(pickStore(), 12000);
+    state = await withTimeout(store.load(), 10000);
+  } catch (e) {
+    store = localStore;
+    state = await localStore.load();
+    toast('Could not reach your saved log. Saving on this device for now.');
+  }
+  $('loading').classList.add('hidden');
+  if (state.character) showMain(); else showCreate();
+}
+
+boot();
