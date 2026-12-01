@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14121c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Gym Quest</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Character creation -->
+  <section id="create" class="screen hidden">
+    <h1 class="logo">⚔️ Gym Quest</h1>
+    <p class="muted">Every rep is XP. Pick your class and start grinding.</p>
+    <label class="field">
+      <span>Hero name</span>
+      <input id="create-name" maxlength="24" placeholder="e.g. Ewan the Unbreakable">
+    </label>
+    <div id="class-picker" class="class-grid"></div>
+    <button id="create-go" class="btn primary big" disabled>Begin quest</button>
+  </section>
+
+  <!-- Main app -->
+  <section id="main" class="screen hidden">
+    <header class="hero-card">
+      <div class="hero-top">
+        <div class="avatar" id="hero-icon">⚔️</div>
+        <div class="hero-info">
+          <div class="hero-name" id="hero-name"></div>
+          <div class="hero-sub" id="hero-sub"></div>
+        </div>
+        <div class="level-badge"><small>LVL</small><span id="hero-level">1</span></div>
+      </div>
+      <div class="xpbar"><div class="xpfill" id="xp-fill"></div></div>
+      <div class="xp-text" id="xp-text"></div>
+      <div class="hero-stats">
+        <div><b id="stat-streak">0</b><small>🔥 day streak</small></div>
+        <div><b id="stat-week">0</b><small>workouts this week</small></div>
+        <div><b id="stat-total">0</b><small>total XP</small></div>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button data-tab="log" class="active">Log</button>
+      <button data-tab="history">History</button>
+      <button data-tab="stats">Stats</button>
+    </nav>
+
+    <!-- LOG -->
+    <div class="tab" id="tab-log">
+      <div class="seg" id="cat-seg">
+        <button data-cat="strength" class="active">🏋️ Weights</button>
+        <button data-cat="cardio">🏃 Cardio</button>
+      </div>
+
+      <label class="field">
+        <span>Exercise</span>
+        <input id="ex-name" list="ex-list" placeholder="Bench press" autocomplete="off">
+        <datalist id="ex-list"></datalist>
+      </label>
+      <div class="quick" id="quick-picks"></div>
+
+      <div id="strength-fields">
+        <div class="sets-head"><span>Set</span><span>Reps</span><span>Weight (<span class="unit-label">kg</span>)</span><span></span></div>
+        <div id="sets"></div>
+        <button id="add-set" class="btn ghost">+ Add set</button>
+      </div>
+
+      <div id="cardio-fields" class="hidden">
+        <div class="row2">
+          <label class="field"><span>Minutes</span><input id="c-min" type="number" inputmode="decimal" min="0" placeholder="30"></label>
+          <label class="field"><span>Distance (km, optional)</span><input id="c-km" type="number" inputmode="decimal" min="0" step="0.1" placeholder="5"></label>
+        </div>
+      </div>
+
+      <label class="field"><span>Date</span><input id="ex-date" type="date"></label>
+
+      <div class="preview" id="xp-preview">+0 XP</div>
+      <button id="log-go" class="btn primary big">Log it</button>
+
+      <h3 class="section-title">Today</h3>
+      <div id="today-list" class="list"></div>
+    </div>
+
+    <!-- HISTORY -->
+    <div class="tab hidden" id="tab-history">
+      <div id="history-list"></div>
+    </div>
+
+    <!-- STATS -->
+    <div class="tab hidden" id="tab-stats">
+      <h3 class="section-title">XP by type</h3>
+      <div id="split"></div>
+
+      <h3 class="section-title">Achievements</h3>
+      <div id="achievements" class="ach-grid"></div>
+
+      <h3 class="section-title">Personal records</h3>
+      <div id="prs" class="list"></div>
+
+      <h3 class="section-title">Settings</h3>
+      <div class="settings">
+        <label class="field"><span>Weight unit</span>
+          <select id="unit-select"><option value="kg">kg</option><option value="lb">lb</option></select>
+        </label>
+        <button id="respec" class="btn ghost">Change class</button>
+        <button id="export" class="btn ghost">Export backup</button>
+        <label class="btn ghost file-btn">Import backup<input id="import" type="file" accept="application/json"></label>
+        <button id="reset" class="btn danger">Delete character</button>
+      </div>
+      <p class="muted small">Data is saved in this browser only. Export a backup now and then.</p>
+    </div>
+  </section>
+
+  <div id="toast" class="toast"></div>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card" id="modal-card"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
